@@ -390,8 +390,44 @@ def handle_callback(callback):
                          kwargs={"height": int(parts[1])}, daemon=True).start()
 
 
+def cleanup_old_files():
+    """Keep the small disk from filling: downloads are deleted right after
+    sending; this janitor only removes leftovers from crashes and the local
+    Bot API server's media cache."""
+    now = time.time()
+    try:
+        for name in os.listdir(DOWNLOAD_DIR):
+            path = os.path.join(DOWNLOAD_DIR, name)
+            if now - os.path.getmtime(path) > 6 * 3600:
+                shutil.rmtree(path, ignore_errors=True)
+    except OSError:
+        pass
+    media_dirs = {"videos", "documents", "photos", "audio", "voice",
+                  "video_notes", "animations", "stickers"}
+    tgapi_dir = os.path.join(DATA_DIR, "tgapi")
+    for root, dirs, files in os.walk(tgapi_dir):
+        if os.path.basename(root) not in media_dirs:
+            continue
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                if now - os.path.getmtime(path) > 3600:
+                    os.remove(path)
+            except OSError:
+                pass
+
+
+def janitor():
+    while True:
+        cleanup_old_files()
+        time.sleep(600)
+
+
 def main():
+    # Nothing can be mid-download at startup, so clear any leftovers.
+    shutil.rmtree(DOWNLOAD_DIR, ignore_errors=True)
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    threading.Thread(target=janitor, daemon=True).start()
     offset_file = os.path.join(DATA_DIR, "offset.txt")
     offset = 0
     if os.path.isfile(offset_file):
